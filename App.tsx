@@ -1996,6 +1996,7 @@ const PAGE_HELP: Partial<Record<AppView, { title: string; tips: PageHelpTip[] }>
     title: '新增食譜怎麼用',
     tips: [
       { icon: '✨', title: 'AI 自動填寫', text: '在「AI 快速筆記助手」貼上文字，或按「上傳照片或 PDF」，也可以直接從資料夾把檔案拖曳到框框裡（一次最多 8 張／頁），再按「AI 即刻解析」，材料、步驟、發酵和烤溫會自動填好。照片裡有成品照的話，也會自動裁成封面。' },
+      { icon: '📸', title: '作品照片', text: '點照片框上傳，或在 FB、網頁對圖片按「複製圖片」後，點一下照片框按 Ctrl＋V 貼上，也可以按「📋 貼上複製的圖片」。' },
       { icon: '✅', title: '存檔前核對', text: 'AI 偶爾會看錯數字，存檔前請檢查材料重量、小數點、烤溫和時間。' },
       { icon: '⚖️', title: '分割重量', text: '填分割後一個麵團或內餡的重量。按「＋ 新增」可以填好幾種，例如雙色麵團、彩色月餅的不同油皮。' },
       { icon: '🧰', title: '所需器具', text: '在「模具規格」下方列出要用的器具，按「＋ 新增器具」自己輸入，或點常用器具一鍵加入。AI 解析時也會自動抓出來。' },
@@ -3005,6 +3006,46 @@ const App: React.FC = () => {
       setFormRecipe(prev => ({ ...prev, imageUrl: compressed }));
     } catch (err) {
       console.error('Image compression failed', err);
+    }
+  };
+
+  // 作品照片：從剪貼簿貼上（例如在 FB 按「複製圖片」後貼過來）
+  const setCoverFromFile = async (file: File | Blob) => {
+    try {
+      const compressed = await compressImage(file as File);
+      setFormRecipe(prev => ({ ...prev, imageUrl: compressed }));
+      showToast('照片已貼上');
+    } catch (err) {
+      console.error('Cover paste failed', err);
+      showToast('照片貼上失敗，請改用上傳');
+    }
+  };
+
+  const handleCoverPaste = async (e: React.ClipboardEvent) => {
+    const item = (Array.from(e.clipboardData.items || []) as DataTransferItem[]).find(it => it.type.startsWith('image/'));
+    const file = item?.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    e.stopPropagation();
+    await setCoverFromFile(file);
+  };
+
+  const handleCoverPasteButton = async () => {
+    try {
+      const clip: any = (navigator as any).clipboard;
+      if (!clip?.read) throw new Error('unsupported');
+      const items = await clip.read();
+      for (const item of items) {
+        const type = (item.types as string[]).find(t => t.startsWith('image/'));
+        if (type) {
+          await setCoverFromFile(await item.getType(type));
+          return;
+        }
+      }
+      showToast('剪貼簿裡沒有圖片，請先在 FB 對圖片按「複製圖片」');
+    } catch (err) {
+      console.error('Clipboard read failed', err);
+      showToast('瀏覽器不讓讀取剪貼簿，請點一下照片框後按 Ctrl＋V 貼上');
     }
   };
 
@@ -5256,7 +5297,12 @@ const App: React.FC = () => {
                   <label className="block text-xs font-black text-orange-600 uppercase tracking-widest flex items-center gap-2 mb-2">
                     <ImageIcon size={16} /> 📸作品照片展示區
                   </label>
-                  <div className="aspect-video bg-orange-50/20 rounded-3xl border-2 border-dashed border-orange-100 flex items-center justify-center overflow-hidden relative group transition-all hover:bg-orange-50/40">
+                  <div
+                    tabIndex={0}
+                    onPaste={handleCoverPaste}
+                    title="可以按 Ctrl＋V 貼上複製的圖片"
+                    className="aspect-video bg-orange-50/20 rounded-3xl border-2 border-dashed border-orange-100 flex items-center justify-center overflow-hidden relative group transition-all hover:bg-orange-50/40 outline-none focus:border-orange-400 focus:ring-4 focus:ring-orange-100"
+                  >
                     {formRecipe.imageUrl ? (
                       <>
                         <img src={formRecipe.imageUrl} className="w-full h-full object-cover" alt="預覽" referrerPolicy="no-referrer" />
@@ -5270,8 +5316,14 @@ const App: React.FC = () => {
                       <button onClick={() => recipeImageInputRef.current?.click()} className="flex flex-col items-center gap-3 text-orange-300 hover:text-orange-500 transition-all">
                         <Camera size={48} strokeWidth={1.5} />
                         <span className="text-sm font-black">點擊上傳成品美照</span>
+                        <span className="text-[11px] font-bold text-orange-300">複製的圖片也可以直接按 Ctrl＋V 貼上</span>
                       </button>
                     )}
+                  </div>
+                  <div className="flex justify-end">
+                    <button type="button" onClick={handleCoverPasteButton} className="text-xs font-black text-orange-600 bg-orange-50 border border-orange-100 px-3 py-1.5 rounded-xl hover:bg-orange-100 transition-all active:scale-95">
+                      📋 貼上複製的圖片
+                    </button>
                   </div>
                   <input type="file" ref={recipeImageInputRef} onChange={handleImageUpload} className="hidden" accept="image/*" />
                 </div>
