@@ -467,6 +467,72 @@ const renderHighlightedText = (text: string, isTitle: boolean = false) => {
 
 const NO_PHOTO_FILTER = '📷 沒有照片';
 
+// 點開照片放大看（雙擊／按＋放大，拖曳移動，手機可兩指縮放）
+const ImageViewer: React.FC<{ src: string; alt?: string; onClose: () => void }> = ({ src, alt, onClose }) => {
+  const [scale, setScale] = useState(1);
+  const [pos, setPos] = useState({ x: 0, y: 0 });
+  const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const pinch = useRef<{ dist: number; scale: number } | null>(null);
+  const clamp = (v: number) => Math.min(5, Math.max(1, v));
+  const zoomTo = (v: number) => {
+    const next = clamp(v);
+    setScale(next);
+    if (next === 1) setPos({ x: 0, y: 0 });
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      if (e.key === '+' || e.key === '=') setScale(v => clamp(v + 0.5));
+      if (e.key === '-') zoomTo(scale - 0.5);
+    };
+    window.addEventListener('keydown', onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [scale]);
+
+  const touchDist = (t: React.TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+
+  return (
+    <div className="fixed inset-0 z-[4000] bg-black/90 flex items-center justify-center select-none print:hidden" onClick={onClose}>
+      <div
+        className="w-full h-full flex items-center justify-center overflow-hidden"
+        style={{ touchAction: 'none' }}
+        onWheel={(e) => { e.stopPropagation(); zoomTo(scale + (e.deltaY < 0 ? 0.3 : -0.3)); }}
+        onPointerDown={(e) => { if (scale > 1) { drag.current = { x: e.clientX, y: e.clientY, px: pos.x, py: pos.y }; } }}
+        onPointerMove={(e) => { if (drag.current && !pinch.current) setPos({ x: drag.current.px + (e.clientX - drag.current.x), y: drag.current.py + (e.clientY - drag.current.y) }); }}
+        onPointerUp={() => { drag.current = null; }}
+        onPointerLeave={() => { drag.current = null; }}
+        onTouchStart={(e) => { if (e.touches.length === 2) pinch.current = { dist: touchDist(e.touches), scale }; }}
+        onTouchMove={(e) => { if (e.touches.length === 2 && pinch.current) zoomTo(pinch.current.scale * touchDist(e.touches) / pinch.current.dist); }}
+        onTouchEnd={(e) => { if (e.touches.length < 2) pinch.current = null; }}
+      >
+        <img
+          src={src}
+          alt={alt || ''}
+          draggable={false}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => { e.stopPropagation(); zoomTo(scale > 1 ? 1 : 2.5); }}
+          className="max-w-[95vw] max-h-[90vh] object-contain rounded-xl transition-transform duration-150"
+          style={{ transform: `translate(${pos.x}px, ${pos.y}px) scale(${scale})`, cursor: scale > 1 ? 'grab' : 'zoom-in' }}
+        />
+      </div>
+      <div className="absolute top-4 right-4 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+        <button type="button" onClick={() => zoomTo(scale - 0.5)} aria-label="縮小" className="w-11 h-11 rounded-full bg-white/90 text-slate-800 text-2xl font-black shadow-lg active:scale-95">－</button>
+        <button type="button" onClick={() => zoomTo(scale + 0.5)} aria-label="放大" className="w-11 h-11 rounded-full bg-white/90 text-slate-800 text-2xl font-black shadow-lg active:scale-95">＋</button>
+        <button type="button" onClick={onClose} aria-label="關閉" className="w-11 h-11 rounded-full bg-white text-slate-800 flex items-center justify-center shadow-lg active:scale-95"><X size={22} /></button>
+      </div>
+      <div className="absolute bottom-6 left-0 right-0 text-center text-white/70 text-xs font-bold pointer-events-none">
+        雙擊或按＋放大・放大後可以拖曳・點黑色地方關閉
+      </div>
+    </div>
+  );
+};
+
 // 沒有放照片時顯示的底圖（不再隨機抓網路照片）
 const RecipeImagePlaceholder: React.FC<{ variant?: 'thumb' | 'card' | 'large' }> = ({ variant = 'card' }) => (
   <div className="w-full h-full bg-gradient-to-br from-orange-50 to-amber-100 flex flex-col items-center justify-center gap-2">
@@ -2281,7 +2347,8 @@ const App: React.FC = () => {
   const [pasteImages, setPasteImages] = useState<{ id: string; dataUrl: string }[]>([]);
   // 食譜頁「所需器具」勾選清單（只是準備時用，不存檔；換食譜就清空）
   const [checkedEquipment, setCheckedEquipment] = useState<string[]>([]);
-  useEffect(() => { setCheckedEquipment([]); }, [selectedRecipe?.id]);
+  const [viewerImage, setViewerImage] = useState<string | null>(null);
+  useEffect(() => { setCheckedEquipment([]); setViewerImage(null); }, [selectedRecipe?.id, view]);
   const [isPasteDragOver, setIsPasteDragOver] = useState(false);
   const pasteDragDepth = useRef(0);
   const [isPreparingImages, setIsPreparingImages] = useState(false);
@@ -6598,8 +6665,14 @@ const App: React.FC = () => {
                 {/* 右側：配方圖片 */}
                 <div className="flex-1 min-h-[300px] sm:min-h-0">
                   <div className="relative h-full w-full aspect-video sm:aspect-square rounded-[32px] sm:rounded-[48px] overflow-hidden shadow-2xl border-4 border-white/50 group">
-                    {selectedRecipe.imageUrl ? <img src={selectedRecipe.imageUrl} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110" alt={selectedRecipe.title} /> : <RecipeImagePlaceholder variant="large" />}
+                    {selectedRecipe.imageUrl ? (
+                      <button type="button" onClick={() => setViewerImage(selectedRecipe.imageUrl || null)} className="block w-full h-full cursor-zoom-in" aria-label="點開放大照片">
+                        <img src={selectedRecipe.imageUrl} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110" alt={selectedRecipe.title} />
+                        <span className="absolute bottom-3 right-3 px-3 py-1.5 bg-black/50 text-white text-xs font-bold rounded-full backdrop-blur-sm">🔍 點開放大</span>
+                      </button>
+                    ) : <RecipeImagePlaceholder variant="large" />}
                   </div>
+                  {viewerImage && <ImageViewer src={viewerImage} alt={selectedRecipe.title} onClose={() => setViewerImage(null)} />}
                 </div>
               </div>
 
