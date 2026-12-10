@@ -1995,7 +1995,7 @@ const PAGE_HELP: Partial<Record<AppView, { title: string; tips: PageHelpTip[] }>
   [AppView.CREATE]: {
     title: '新增食譜怎麼用',
     tips: [
-      { icon: '✨', title: 'AI 自動填寫', text: '在「AI 快速筆記助手」貼上文字，或按「上傳照片或 PDF」，也可以直接從資料夾把檔案拖曳到框框裡（一次最多 8 張／頁），再按「AI 即刻解析」，材料、步驟、發酵和烤溫會自動填好。照片裡有成品照的話，也會自動裁成封面。' },
+      { icon: '✨', title: 'AI 自動填寫', text: '在「AI 快速筆記助手」貼上文字，或按「上傳照片或 PDF」，也可以直接從資料夾把檔案拖曳到框框裡，或複製圖片後在文字框按 Ctrl＋V 貼上（一次最多 8 張／頁），再按「AI 即刻解析」，材料、步驟、發酵和烤溫會自動填好。照片裡有成品照的話，也會自動裁成封面。' },
       { icon: '📸', title: '作品照片', text: '點照片框上傳，或在 FB、網頁對圖片按「複製圖片」後，點一下照片框按 Ctrl＋V 貼上，也可以按「📋 貼上複製的圖片」。' },
       { icon: '✅', title: '存檔前核對', text: 'AI 偶爾會看錯數字，存檔前請檢查材料重量、小數點、烤溫和時間。' },
       { icon: '⚖️', title: '分割重量', text: '填分割後一個麵團或內餡的重量。按「＋ 新增」可以填好幾種，例如雙色麵團、彩色月餅的不同油皮。' },
@@ -3007,6 +3007,21 @@ const App: React.FC = () => {
     } catch (err) {
       console.error('Image compression failed', err);
     }
+  };
+
+  // 列印／存 PDF 時，用食譜名稱當檔名和 PDF 標題（瀏覽器會拿網頁標題來用）
+  const printWithTitle = (title: string) => {
+    const original = document.title;
+    const safe = (title || '').replace(/[\\/:*?"<>|]/g, ' ').trim();
+    if (safe) document.title = safe;
+    const restore = () => {
+      document.title = original;
+      window.removeEventListener('afterprint', restore);
+    };
+    window.addEventListener('afterprint', restore);
+    window.print();
+    // 有些瀏覽器不會觸發 afterprint，保險起見稍後也還原
+    setTimeout(restore, 5000);
   };
 
   // 作品照片：從剪貼簿貼上（例如在 FB 按「複製圖片」後貼過來）
@@ -4956,7 +4971,7 @@ const App: React.FC = () => {
                             triggerUpgradePrompt(true);
                             return;
                           }
-                          window.print();
+                          printWithTitle(`${scalingRecipe?.title || '食譜'}（換算 ${scalingFactor.toFixed(2).replace(/\.?0+$/, '')} 倍）`);
                         }} 
                         className="w-auto px-6 py-3 bg-orange-500 text-white rounded-2xl text-sm font-black shadow-lg hover:bg-orange-600 transition-all flex items-center gap-2 active:scale-95"
                       >
@@ -5356,6 +5371,20 @@ const App: React.FC = () => {
                     <textarea 
                       value={smartPasteText}
                       onChange={(e) => setSmartPasteText(e.target.value)}
+                      onPaste={(e) => {
+                        // 貼上的是圖片（例如 FB「複製圖片」、截圖）就加進要解析的照片
+                        const files = (Array.from(e.clipboardData.items || []) as DataTransferItem[])
+                          .filter(it => it.kind === 'file' && (it.type.startsWith('image/') || it.type === 'application/pdf'))
+                          .map(it => it.getAsFile())
+                          .filter((f): f is File => !!f);
+                        if (files.length === 0) return;
+                        e.preventDefault();
+                        if (isAiParsing || isPreparingImages) {
+                          showToast('正在處理中，請稍候再貼上');
+                          return;
+                        }
+                        addPasteFiles(files);
+                      }}
                       placeholder={pasteImages.length > 0 ? "（可留白）也可以補充說明，例如：只要第二個麵團、模具是 12 兩吐司模..." : "貼上亂糟糟的筆記（例如 Line 訊息、網頁複製內容）..."}
                       className="w-full h-32 px-4 py-4 bg-slate-50 border border-orange-100 rounded-2xl text-xs outline-none focus:bg-white focus:ring-2 focus:ring-orange-100 transition-all leading-relaxed"
                     />
@@ -5390,7 +5419,7 @@ const App: React.FC = () => {
                         <span>{isPreparingImages ? '處理檔案中...' : '上傳照片或 PDF'}</span>
                       </button>
                       <span className="text-[10px] text-slate-400 font-bold">
-                        {pasteImages.length > 0 ? `已選 ${pasteImages.length} 張／頁（最多 ${MAX_PASTE_IMAGES}），同一份食譜的多頁會自動合併` : '講義、食譜書、截圖、PDF 都可以，可一次選多個，也可以直接把檔案拖曳到這個框框'}
+                        {pasteImages.length > 0 ? `已選 ${pasteImages.length} 張／頁（最多 ${MAX_PASTE_IMAGES}），同一份食譜的多頁會自動合併` : '講義、食譜書、截圖、PDF 都可以，可一次選多個，也可以把檔案拖曳到這個框框，或複製圖片後在文字框按 Ctrl＋V 貼上'}
                       </span>
                     </div>
                     {pasteImages.length > 0 && (
@@ -7176,7 +7205,7 @@ const App: React.FC = () => {
                           triggerUpgradePrompt(true);
                           return;
                         }
-                        window.print();
+                        printWithTitle(selectedRecipe?.title || '食譜');
                       }} 
                       className={`flex-grow py-5 ${isPremiumUser ? 'bg-orange-500 hover:bg-orange-600' : 'bg-[#E8D5C0] text-[#8B5E3C]'} text-white rounded-[32px] font-black shadow-lg active:scale-95 transition-all text-base flex items-center justify-center gap-2`}
                     >
